@@ -64,4 +64,10 @@ export interface AuthProvider {
    * Absent for cookie-trusting providers like sgmc-identity.
    */
   handleCallback?(req: FastifyRequest, reply: FastifyReply): Promise<void>;
+
+  /**
+   * Optional: end the session this provider recognises, by clearing whatever
+   * cookie identifyUser reads. Called from POST /auth/logout.
+   */
+  signOut?(req: FastifyRequest, reply: FastifyReply): void | Promise<void>;
 }

@@ -170,6 +170,24 @@ function SignedInApp({ me, health }: { me: MeResponse; health: HealthResponse | 
     }
   }
   const offerInstall = installer.canPrompt || installer.iosInstructions;
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutFailed, setSignOutFailed] = useState(false);
+  async function signOut() {
+    if (signingOut) return;
+    setSigningOut(true);
+    setSignOutFailed(false);
+    try {
+      const res = await fetch('/auth/logout', { method: 'POST', credentials: 'include' });
+      if (!res.ok) throw new Error(`sign out failed: ${res.status}`);
+      // Drop the saved API answers (they are this member's), so the next
+      // person to sign in on this device doesn't see them while offline.
+      if ('caches' in window) await caches.delete('api-v1').catch(() => {});
+      window.location.reload();
+    } catch {
+      setSigningOut(false);
+      setSignOutFailed(true);
+    }
+  }
   const [mySectionId, setMySectionId] = useState<number | null>(me.sectionId ?? null);
   const [selectedSectionId, setSelectedSectionId] = useState<number | null>(me.sectionId ?? null);
   const [partLine, setPartLineState] = useState(me.partLine === true);
@@ -427,6 +445,17 @@ function SignedInApp({ me, health }: { me: MeResponse; health: HealthResponse | 
                     <span className={`inline-block w-2 h-2 rounded-full ${health?.database === 'ok' ? 'bg-primary' : 'bg-destructive'}`} />
                     server {health?.database ?? '…'}
                   </div>
+                  <div className="h-px bg-border my-1" />
+                  <MenuItem
+                    icon={<Icon name="logout" className="text-xl" />}
+                    label={signingOut ? 'Signing out…' : 'Sign out'}
+                    onClick={() => void signOut()}
+                  />
+                  {signOutFailed && (
+                    <div className="ml-6 mb-1 px-3 py-1.5 text-sm text-destructive">
+                      Couldn't sign out. Check your connection and try again.
+                    </div>
+                  )}
                 </div>
               </>
             )}

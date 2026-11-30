@@ -41,6 +41,18 @@ interface VerifyResponse {
   voice_part?: string | null;
 }
 
+/**
+ * The domain identity sets `sgmc_token` on: the parent of its own host
+ * (identity.sgmc.org.uk -> .sgmc.org.uk). A cookie is only cleared by a
+ * Set-Cookie with the same domain, so sign-out has to name it. Hosts with no
+ * parent to share (localhost in dev) get a host-only cookie: undefined.
+ */
+export function sharedCookieDomain(publicUrl: string): string | undefined {
+  const labels = new URL(publicUrl).hostname.split('.');
+  if (labels.length < 3 || labels.every((l) => /^\d+$/.test(l))) return undefined;
+  return `.${labels.slice(1).join('.')}`;
+}
+
 export function createSgmcIdentityProvider(): AuthProvider {
   // The user-facing identity URL — where we send browsers to sign in.
   // e.g. https://identity.sgmc.org.uk
@@ -74,9 +86,26 @@ export function createSgmcIdentityProvider(): AuthProvider {
     }
   }
 
+  const cookieDomain = process.env.AUTH_SGMC_IDENTITY_COOKIE_DOMAIN || sharedCookieDomain(publicBaseUrl);
+
   return {
     name: 'sgmc-identity',
     label,
+
+    /**
+     * Sign out of SGMC as a whole: the cookie is shared, so clearing it here
+     * signs the member out of every choir service, same as identity's own
+     * logout. Attributes mirror the ones identity sets it with.
+     */
+    signOut(_req, reply) {
+      reply.clearCookie(COOKIE_NAME, {
+        path: '/',
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: cookieDomain !== undefined,
+        ...(cookieDomain && { domain: cookieDomain }),
+      });
+    },
 
     buildLoginUrl({ returnTo }) {
       const u = new URL(publicBaseUrl!);

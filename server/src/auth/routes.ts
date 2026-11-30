@@ -80,6 +80,16 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
   });
 
   /**
+   * Sign out. Each provider clears its own session cookie; the client then
+   * reloads and /auth/me sends it to the sign-in screen. Safe to call when
+   * already signed out.
+   */
+  app.post('/logout', async (req, reply) => {
+    for (const provider of listProviders()) await provider.signOut?.(req, reply);
+    return { signedIn: false };
+  });
+
+  /**
    * Trivial protected route — proves the requireAuth middleware works
    * end-to-end. Will be removed once real protected routes exist.
    */
