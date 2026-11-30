@@ -47,6 +47,8 @@ export interface FileRow {
   duration_ms: number | null;
   /** Part number of a sheet in a piece split over several PDFs; NULL otherwise. */
   part?: number | null;
+  /** Sheet music made automatically from this score file; NULL if uploaded by hand. */
+  generated_from_file_id?: number | null;
 }
 
 /** A FileRow joined to the uploader's display name. The list/get queries
@@ -339,6 +341,29 @@ export function createFile(input: CreateFileInput): FileDTO {
   ) as FileRow;
   touchPieceStmt.run(input.pieceId);
   return toFileDTO(row);
+}
+
+const generatedPdfStmt = db.prepare(
+  `SELECT * FROM files WHERE generated_from_file_id = ? AND kind = 'pdf' ORDER BY id LIMIT 1`,
+);
+const handUploadedPdfCountStmt = db.prepare(
+  `SELECT COUNT(*) AS n FROM files WHERE piece_id = ? AND kind = 'pdf' AND generated_from_file_id IS NULL`,
+);
+const linkGeneratedStmt = db.prepare(`UPDATE files SET generated_from_file_id = ? WHERE id = ?`);
+
+/** The sheet-music PDF that was made automatically from a score, if any. */
+export function getGeneratedPdfFor(scoreFileId: number): FileRow | null {
+  return (generatedPdfStmt.get(scoreFileId) as unknown as FileRow | undefined) ?? null;
+}
+
+/** Does the piece have sheet music that somebody uploaded themselves? */
+export function hasHandUploadedSheetMusic(pieceId: number): boolean {
+  return (handUploadedPdfCountStmt.get(pieceId) as { n: number }).n > 0;
+}
+
+/** Record that a PDF was made from a score, so it follows that score. */
+export function linkGeneratedPdf(pdfFileId: number, scoreFileId: number): void {
+  linkGeneratedStmt.run(scoreFileId, pdfFileId);
 }
 
 /** Returns the raw row (with storage info) — callers that need to talk to

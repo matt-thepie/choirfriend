@@ -179,6 +179,12 @@ addColumnIfMissing('files', 'duration_ms INTEGER');
 // alternative (a different edition, a lyric sheet).
 addColumnIfMissing('files', 'part INTEGER');
 
+// Sheet music made automatically from an uploaded MuseScore file points back
+// at that score, so replacing the score replaces this PDF in place. NULL for
+// everything uploaded by hand. If the score is deleted the PDF stays, as an
+// ordinary sheet.
+addColumnIfMissing('files', 'generated_from_file_id INTEGER REFERENCES files(id) ON DELETE SET NULL');
+
 // "My line": a soft band behind the member's own stave. One on/off switch per
 // member (it follows them round every score) plus their per-file corrections.
 addColumnIfMissing('users', 'part_line INTEGER NOT NULL DEFAULT 0');

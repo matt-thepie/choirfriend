@@ -17,7 +17,15 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { getConfig } from '../config.ts';
-import { getFileRowById, type FileRow } from '../db/pieces.ts';
+import {
+  createFile,
+  getFileRowById,
+  getGeneratedPdfFor,
+  hasHandUploadedSheetMusic,
+  linkGeneratedPdf,
+  replaceFileStorage,
+  type FileRow,
+} from '../db/pieces.ts';
 import {
   getRendition,
   markRenditionFailed,
@@ -78,6 +86,61 @@ async function removeStored(storage: 'b2' | 'local' | null, key: string | null):
   else if (storage === 'local') await deleteLocalFile(key);
 }
 
+/**
+ * Sheet music from a MuseScore file: the same score exported as a paginated
+ * PDF and filed as the piece's sheet music, so nobody has to export and
+ * upload it separately. Replacing the score replaces this PDF in place (same
+ * file id, so members' marks stay attached).
+ *
+ * Left alone when the piece already has sheet music somebody uploaded: that
+ * is the copy the choir is using, and a second near-identical PDF beside it
+ * would only confuse. MusicXML uploads are skipped too, since they carry no
+ * page layout worth printing.
+ */
+async function syncSheetMusic(row: FileRow, input: string, dir: string): Promise<string> {
+  const ext = path.extname(input);
+  if (ext !== '.mscz' && ext !== '.mscx') return '';
+  const existing = getGeneratedPdfFor(row.id);
+  if (!existing && hasHandUploadedSheetMusic(row.piece_id)) return '';
+
+  const output = path.join(dir, 'out.pdf');
+  await runMscore(input, output);
+  const bytes = await fsp.readFile(output);
+  const filename = `${row.filename.replace(/\.[^.]+$/, '') || 'score'}.pdf`;
+  const stored = await storeImportedFile({ pieceId: row.piece_id, bytes, filename, contentType: 'application/pdf' });
+
+  // The score may have been replaced or deleted while MuseScore ran.
+  const now = getFileRowById(row.id);
+  if (!now || now.storage_key !== row.storage_key) {
+    await removeStored(stored.storage, stored.storageKey);
+    return '';
+  }
+  if (existing) {
+    replaceFileStorage(existing.id, {
+      storage: stored.storage,
+      storageKey: stored.storageKey,
+      filename,
+      sizeBytes: bytes.length,
+      mimeType: 'application/pdf',
+      createdByUserId: row.created_by_user_id,
+    });
+    await removeStored(existing.storage, existing.storage_key);
+    return ', sheet music PDF updated';
+  }
+  const created = createFile({
+    pieceId: row.piece_id,
+    kind: 'pdf',
+    storage: stored.storage,
+    storageKey: stored.storageKey,
+    filename,
+    sizeBytes: bytes.length,
+    mimeType: 'application/pdf',
+    createdByUserId: row.created_by_user_id,
+  });
+  linkGeneratedPdf(created.id, row.id);
+  return ', sheet music PDF made';
+}
+
 async function convert(fileId: number): Promise<void> {
   const row = getFileRowById(fileId);
   if (!row || row.kind !== 'score') return;
@@ -117,12 +180,22 @@ async function convert(fileId: number): Promise<void> {
       await removeStored(stored.storage, stored.storageKey);
       return;
     }
+    // Before the rendition is marked ready, so a page waiting on "Preparing…"
+    // picks up the new sheet music in the same refresh. A PDF that can't be
+    // made doesn't cost the flowing score.
+    let pdfNote = '';
+    try {
+      pdfNote = await syncSheetMusic(row, input, dir);
+    } catch (err) {
+      console.error(`[scores] file ${fileId}: sheet music PDF not made: ${(err as Error).message}`);
+    }
     markRenditionReady(fileId, stored.storage, stored.storageKey, bytes.length);
     if (previous?.storage_key && previous.storage_key !== stored.storageKey) {
       await removeStored(previous.storage, previous.storage_key);
     }
     console.log(
       `[scores] file ${fileId} converted` +
+        pdfNote +
         (cleaned.duplicateLyrics ? `, ${cleaned.duplicateLyrics} duplicate lyrics removed` : '') +
         (cleaned.droppedParts.length ? `, empty parts dropped: ${cleaned.droppedParts.join(', ')}` : ''),
     );
@@ -151,6 +224,11 @@ export function queueRendition(fileId: number): void {
     queued.delete(fileId);
     await convert(fileId);
   });
+}
+
+/** Resolves once everything queued so far has been converted. */
+export function renditionsIdle(): Promise<void> {
+  return tail;
 }
 
 /** Startup: convert any score that has no up-to-date rendition. Failed ones
