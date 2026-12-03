@@ -14,6 +14,7 @@ import { listProviders } from './index.ts';
 import { setUserSectionId, upsertUserByEmail } from '../db/index.ts';
 import { sectionIdForVoicePart } from '../db/sections.ts';
 import { getConfig } from '../config.ts';
+import { userForApiToken } from '../db/apiTokens.ts';
 import type { AuthUser } from './types.ts';
 
 declare module 'fastify' {
@@ -67,7 +68,27 @@ export function canSeeScores(user: { groups: string[] }): boolean {
   return scoreRoles.some((r) => userGroups.has(r));
 }
 
+/** A member acting through an API token (`Authorization: Bearer cf_…`),
+ *  with the roles stored on their row. See db/apiTokens.ts. */
+function resolveApiToken(req: FastifyRequest): AuthUser | null {
+  const header = req.headers.authorization;
+  if (typeof header !== 'string') return null;
+  const match = /^Bearer\s+(cf_\S+)$/i.exec(header.trim());
+  if (!match) return null;
+  const tokenUser = userForApiToken(match[1]);
+  if (!tokenUser) return null;
+  return {
+    providerUserId: tokenUser.email,
+    email: tokenUser.email,
+    displayName: tokenUser.displayName ?? tokenUser.email,
+    groups: tokenUser.roles,
+    raw: { apiToken: true },
+  };
+}
+
 export async function resolveUser(req: FastifyRequest): Promise<AuthUser | null> {
+  const tokenUser = resolveApiToken(req);
+  if (tokenUser) return tokenUser;
   for (const provider of listProviders()) {
     const user = await provider.identifyUser(req);
     if (user) return user;
