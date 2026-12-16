@@ -474,7 +474,7 @@ function SignedInApp({ me, health }: { me: MeResponse; health: HealthResponse | 
             <div className="card p-4 flex flex-wrap items-center gap-3">
               <Icon name="install_mobile" className="text-2xl text-primary" />
               <div className="flex-1 min-w-48">
-                <div className="font-semibold">Install choirfriend</div>
+                <div className="font-semibold">Install SGMC Music</div>
                 <div className="text-sm text-muted-foreground">
                   {installer.canPrompt
                     ? 'Open it from your home screen, with your scores saved for when there is no signal.'
